@@ -1,0 +1,214 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          glkvm-mcp
+# Required-Start:    $network S98kvmd
+# Required-Stop:     $network
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: GLKVM MCP Suite Supervisor (ocr-rknnd -> memfabd -> mcpd)
+### END INIT INFO
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+BASE_DIR="/userdata/glkvm-mcp"
+BIN_DIR="$BASE_DIR/bin"
+PID_DIR="/run/kvmd"
+MAX_LOG_BYTES=2097152
+MAX_RSS_KB=204800
+
+OCR_SUP_PID="$PID_DIR/glkvm-ocr-supervisor.pid"
+OCR_PID="$PID_DIR/glkvm-ocr-rknnd.pid"
+OCR_LOG="$BASE_DIR/ocr-rknnd.log"
+
+MEMFAB_SUP_PID="$PID_DIR/glkvm-memfab-supervisor.pid"
+MEMFAB_PID="$PID_DIR/glkvm-memfabd.pid"
+MEMFAB_LOG="$BASE_DIR/memfabd.log"
+
+MCP_SUP_PID="$PID_DIR/glkvm-mcp-supervisor.pid"
+MCPD_PID="$PID_DIR/glkvm-mcpd.pid"
+MCP_LOG="$BASE_DIR/mcpd.log"
+
+cap_log() {
+    LOG_FILE="$1"
+    if [ -f "$LOG_FILE" ]; then
+        SZ=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+        if [ "$SZ" -gt "$MAX_LOG_BYTES" ]; then
+            tail -c 262144 "$LOG_FILE" > "${LOG_FILE}.tmp" 2>/dev/null && mv -f "${LOG_FILE}.tmp" "$LOG_FILE" || : > "$LOG_FILE"
+        fi
+    fi
+}
+
+supervise_worker() {
+    NAME="$1"
+    BIN="$2"
+    SUP_FILE="$3"
+    CHILD_FILE="$4"
+    LOG_FILE="$5"
+    while true; do
+        cap_log "$LOG_FILE"
+        "$BIN" >>"$LOG_FILE" 2>&1 &
+        CHILD=$!
+        echo "$CHILD" > "$CHILD_FILE"
+        wait "$CHILD"
+        RC=$?
+        rm -f "$CHILD_FILE"
+        [ -f "$SUP_FILE" ] || exit 0
+        echo "$(date -Iseconds 2>/dev/null || date) $NAME exited ($RC), respawning in 2s" >>"$LOG_FILE"
+        sleep 2
+    done
+}
+
+suite_rss_kb() {
+    TOTAL=0
+    for f in "$OCR_PID" "$MEMFAB_PID" "$MCPD_PID"; do
+        if [ -f "$f" ]; then
+            P=$(cat "$f" 2>/dev/null || true)
+            if [ -n "$P" ] && [ -r "/proc/$P/status" ]; then
+                KB=$(awk '/^VmRSS:/ {print $2; exit}' "/proc/$P/status" 2>/dev/null || echo 0)
+                TOTAL=$((TOTAL + ${KB:-0}))
+            fi
+        fi
+    done
+    echo "$TOTAL"
+}
+
+wait_for_kvmd() {
+    WAIT_I=0
+    while [ "$WAIT_I" -lt 15 ]; do
+        if [ -S /run/kvmd/kvmd.sock ]; then
+            return 0
+        fi
+        sleep 1
+        WAIT_I=$((WAIT_I + 1))
+    done
+    return 0
+}
+
+launch_supervisor() {
+    SUBCMD="$1"
+    SUP_FILE="$2"
+    LOG_FILE="$3"
+    if [ -f "$SUP_FILE" ] && kill -0 "$(cat "$SUP_FILE" 2>/dev/null)" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$SUP_FILE"
+    if command -v start-stop-daemon >/dev/null 2>&1; then
+        start-stop-daemon --start --quiet --background --make-pidfile --pidfile "$SUP_FILE" \
+            --exec /bin/sh -- -c "exec \"$0\" \"$SUBCMD\" </dev/null >>\"$LOG_FILE\" 2>&1"
+    else
+        nohup "$0" "$SUBCMD" </dev/null >>"$LOG_FILE" 2>&1 &
+        echo $! > "$SUP_FILE"
+    fi
+}
+
+case "$1" in
+    start)
+        mkdir -p "$PID_DIR" "$BASE_DIR" "$BASE_DIR/models" "$BASE_DIR/memfab"
+        echo "Starting glkvm-mcp..."
+        if [ -x "$BIN_DIR/glkvm-ocr-rknnd" ]; then
+            launch_supervisor _supervise_ocr "$OCR_SUP_PID" "$OCR_LOG"
+            sleep 1
+        fi
+        wait_for_kvmd
+        if [ -x "$BIN_DIR/glkvm-memfabd" ]; then
+            launch_supervisor _supervise_memfab "$MEMFAB_SUP_PID" "$MEMFAB_LOG"
+            sleep 1
+        fi
+        launch_supervisor _supervise_mcp "$MCP_SUP_PID" "$MCP_LOG"
+        START_I=0
+        MCP_OK=0
+        while [ "$START_I" -lt 8 ]; do
+            if [ -f "$MCPD_PID" ] && kill -0 "$(cat "$MCPD_PID" 2>/dev/null)" 2>/dev/null; then
+                MCP_OK=1
+                break
+            fi
+            sleep 1
+            START_I=$((START_I + 1))
+        done
+        if [ "$MCP_OK" -eq 1 ]; then
+            echo "Starting glkvm-mcp: OK"
+        else
+            echo "Starting glkvm-mcp: FAIL"
+            exit 1
+        fi
+        ;;
+    _supervise_ocr)
+        echo $$ > "$OCR_SUP_PID"
+        trap '' HUP
+        trap 'if [ -f "$OCR_PID" ]; then kill "$(cat "$OCR_PID")" 2>/dev/null || true; fi; rm -f "$OCR_SUP_PID" "$OCR_PID"; exit 0' TERM INT
+        supervise_worker "glkvm-ocr-rknnd" "$BIN_DIR/glkvm-ocr-rknnd" "$OCR_SUP_PID" "$OCR_PID" "$OCR_LOG"
+        ;;
+    _supervise_memfab)
+        echo $$ > "$MEMFAB_SUP_PID"
+        trap '' HUP
+        trap 'if [ -f "$MEMFAB_PID" ]; then kill "$(cat "$MEMFAB_PID")" 2>/dev/null || true; fi; rm -f "$MEMFAB_SUP_PID" "$MEMFAB_PID"; exit 0' TERM INT
+        supervise_worker "glkvm-memfabd" "$BIN_DIR/glkvm-memfabd" "$MEMFAB_SUP_PID" "$MEMFAB_PID" "$MEMFAB_LOG"
+        ;;
+    _supervise_mcp)
+        echo $$ > "$MCP_SUP_PID"
+        trap '' HUP
+        trap 'if [ -f "$MCPD_PID" ]; then kill "$(cat "$MCPD_PID")" 2>/dev/null || true; fi; rm -f "$MCP_SUP_PID" "$MCPD_PID"; exit 0' TERM INT
+        supervise_worker "glkvm-mcpd" "$BIN_DIR/glkvm-mcpd" "$MCP_SUP_PID" "$MCPD_PID" "$MCP_LOG"
+        ;;
+    stop)
+        echo "Stopping glkvm-mcp..."
+        for f in "$MCP_SUP_PID" "$MEMFAB_SUP_PID" "$OCR_SUP_PID"; do
+            if [ -f "$f" ]; then
+                SPID=$(cat "$f" 2>/dev/null || true)
+                rm -f "$f"
+                [ -n "$SPID" ] && kill "$SPID" 2>/dev/null || true
+            fi
+        done
+        for f in "$MCPD_PID" "$MEMFAB_PID" "$OCR_PID"; do
+            if [ -f "$f" ]; then
+                CPID=$(cat "$f" 2>/dev/null || true)
+                [ -n "$CPID" ] && kill "$CPID" 2>/dev/null || true
+                rm -f "$f"
+            fi
+        done
+        killall glkvm-mcpd glkvm-memfabd glkvm-ocr-rknnd 2>/dev/null || true
+        rm -f /run/kvmd/mcp.sock /run/kvmd/memfab.sock /run/kvmd/ocr-boxes.sock /run/kvmd/ocr-service.sock
+        echo "Stopping glkvm-mcp: OK"
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    status)
+        RC=0
+        if [ -f "$OCR_PID" ] && kill -0 "$(cat "$OCR_PID")" 2>/dev/null; then
+            echo "glkvm-ocr-rknnd running (pid $(cat "$OCR_PID"))"
+        else
+            echo "glkvm-ocr-rknnd stopped"
+        fi
+        if [ -f "$MEMFAB_PID" ] && kill -0 "$(cat "$MEMFAB_PID")" 2>/dev/null; then
+            echo "glkvm-memfabd running (pid $(cat "$MEMFAB_PID"))"
+        else
+            echo "glkvm-memfabd stopped"
+        fi
+        if [ -f "$MCPD_PID" ] && kill -0 "$(cat "$MCPD_PID")" 2>/dev/null; then
+            echo "glkvm-mcpd running (pid $(cat "$MCPD_PID"))"
+        else
+            echo "glkvm-mcpd stopped"
+            RC=1
+        fi
+        echo "combined_rss_kb=$(suite_rss_kb)"
+        exit "$RC"
+        ;;
+    check-rss)
+        KB=$(suite_rss_kb)
+        MIB=$((KB / 1024))
+        if [ "$KB" -le "$MAX_RSS_KB" ]; then
+            echo "[OK] combined suite RSS = ${MIB} MiB (${KB} KiB <= ${MAX_RSS_KB} KiB)"
+            exit 0
+        else
+            echo "[FAIL] combined suite RSS = ${MIB} MiB (${KB} KiB > ${MAX_RSS_KB} KiB)"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|check-rss}"
+        exit 1
+        ;;
+esac

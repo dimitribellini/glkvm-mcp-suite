@@ -1,0 +1,37 @@
+FROM ghcr.io/rust-cross/cargo-zigbuild:latest AS test
+
+WORKDIR /src
+ENV CARGO_HOME=/cargo
+RUN rustup component add rustfmt clippy
+
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/cargo/registry \
+    --mount=type=cache,target=/cargo/git \
+    --mount=type=cache,target=/src/target,id=glkvm-host-target \
+    cargo fmt --all -- --check \
+    && cargo clippy --workspace --all-targets -- -D warnings \
+    && cargo test --workspace
+
+FROM ghcr.io/rust-cross/cargo-zigbuild:latest AS builder
+
+WORKDIR /src
+ENV CARGO_HOME=/cargo
+RUN rustup target add aarch64-unknown-linux-gnu
+
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/cargo/registry \
+    --mount=type=cache,target=/cargo/git \
+    --mount=type=cache,target=/src/target,id=glkvm-aarch64-target \
+    cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.31 --workspace \
+    && mkdir -p /out \
+    && cp target/aarch64-unknown-linux-gnu/release/glkvm-mcpd /out/ \
+    && cp target/aarch64-unknown-linux-gnu/release/glkvm-ocr-rknnd /out/ \
+    && cp target/aarch64-unknown-linux-gnu/release/glkvm-memfabd /out/ \
+    && cp target/aarch64-unknown-linux-gnu/release/glkvm-mcpctl /out/
+
+FROM scratch AS export
+COPY --from=builder /out/ /

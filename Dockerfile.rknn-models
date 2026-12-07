@@ -1,0 +1,32 @@
+FROM python:3.10-slim AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libgl1 \
+    libglib2.0-0 \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --index-url https://download.pytorch.org/whl/cpu torch==2.2.0 \
+    && pip install rknn-toolkit2==2.5.0 paddle2onnx==1.2.11 "numpy==1.26.4" "setuptools<80.1.0" opencv-python-headless
+
+WORKDIR /work
+RUN curl -fsSL -o /work/ch_PP-OCRv4_det_infer.tar \
+    "https://paddleocr.bj.bcebos.com/PP-OCRv4/chinese/ch_PP-OCRv4_det_infer.tar" \
+    && tar -xf /work/ch_PP-OCRv4_det_infer.tar -C /work \
+    && python3 -c 'import sys, types; sys.modules["paddle"] = types.ModuleType("paddle"); from paddle2onnx import export; export("/work/ch_PP-OCRv4_det_infer/inference.pdmodel", "/work/ch_PP-OCRv4_det_infer/inference.pdiparams", save_file="/work/ppocrv4_det.onnx", opset_version=12, enable_onnx_checker=True, deploy_backend="onnxruntime")' \
+    && curl -fsSL -o /work/en_PP-OCRv4_rec_infer.tar \
+    "https://paddleocr.bj.bcebos.com/PP-OCRv4/english/en_PP-OCRv4_rec_infer.tar" \
+    && tar -xf /work/en_PP-OCRv4_rec_infer.tar -C /work \
+    && python3 -c 'import sys, types; sys.modules["paddle"] = types.ModuleType("paddle"); from paddle2onnx import export; export("/work/en_PP-OCRv4_rec_infer/inference.pdmodel", "/work/en_PP-OCRv4_rec_infer/inference.pdiparams", save_file="/work/ppocrv4_rec.onnx", opset_version=12, enable_onnx_checker=True, deploy_backend="onnxruntime")'
+
+RUN mkdir -p /out
+COPY models/en_dict.txt /out/en_dict.txt
+COPY models/ppocr_keys_v1.txt /out/ppocr_keys_v1.txt
+COPY models/convert_ppocr.py /work/convert_ppocr.py
+
+RUN python3 /work/convert_ppocr.py
+
+FROM scratch AS export
+COPY --from=builder /out/ /

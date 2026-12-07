@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GLKVM · Timelapse &amp; MCP</title>
+  <link rel="stylesheet" href="/extras/mcp/app.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Timelapse &amp; MCP</div>
+          <div class="brand-sub" id="suiteVersionSub">v0.2.2</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="timelapse" type="button">Timelapse</button>
+          <button class="tab-btn" data-tab="ocr" type="button">OCR</button>
+          <button class="tab-btn" data-tab="audit" type="button">Audit</button>
+          <button class="tab-btn" data-tab="alerts" type="button">Alerts</button>
+          <button class="tab-btn" data-tab="settings" type="button">Settings</button>
+        </nav>
+        <a id="popoutLink" class="btn hidden" href="/extras/mcp/" target="_blank" rel="noopener">Pop Out</a>
+        <a id="backKvmLink" class="btn" href="/">KVM Console</a>
+        <button id="closeEmbedBtn" class="btn hidden" type="button">Close</button>
+      </div>
+    </header>
+
+    <div id="msdBanner" class="banner banner-warn hidden">
+      <span><strong>USB Storage Mounted:</strong> Timelapse recording is paused while Virtual Media is connected.</span>
+      <span class="pill pill-warn">Paused</span>
+    </div>
+
+    <div id="globalError" class="banner banner-error hidden"></div>
+
+    <!-- TAB 1: TIMELAPSE & SEARCH -->
+    <section id="tab-timelapse" class="tab-panel active">
+      <div class="tl-layout">
+        <div class="tl-stage">
+          <div class="stage-card">
+            <div class="stage-hud">
+              <div class="stage-hud-left">
+                <span id="tlTimestamp" class="mono strong">--</span>
+                <span id="tlClipBadge" class="pill pill-info hidden"></span>
+              </div>
+              <div class="stage-hud-right">
+                <button id="tlOpenAuditBtn" class="btn btn-xs hidden" type="button">View in Audit</button>
+                <button id="tlRefreshBtn" class="btn btn-xs" type="button">Refresh</button>
+              </div>
+            </div>
+
+            <div class="viewport">
+              <img id="tlImage" alt="Screen history frame" class="hidden" />
+              <div id="tlEmptyState" class="empty-box">
+                <div class="empty-title">No frames recorded</div>
+                <div class="empty-sub">Enable Screen History and Timelapse in Settings, or choose another date.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="transport">
+            <button id="tlPlayBtn" class="btn btn-primary" type="button">&#9654; Play</button>
+            <button id="tlPrevBtn" class="btn btn-xs" type="button" title="Older">&larr;</button>
+            <button id="tlNextBtn" class="btn btn-xs" type="button" title="Newer">&rarr;</button>
+            <span id="tlCounter" class="mono muted counter">0 / 0</span>
+            <span id="tlElapsed" class="mono muted elapsed hidden"></span>
+            <div class="scrubber-box">
+              <div id="tlHoverTip" class="scrubber-hover-tip mono hidden"></div>
+              <div id="tlMarkerRail" class="scrubber-rail"></div>
+              <div id="tlScrubberWrap" class="scrubber-track-wrap">
+                <div class="scrubber-track-bg"></div>
+                <div id="tlTrackFill" class="scrubber-track-fill"></div>
+                <div id="tlTrackMarks" class="scrubber-track-marks"></div>
+                <input id="tlScrubber" type="range" min="0" max="0" value="0" aria-label="Timelapse timeline" />
+              </div>
+              <div id="tlTimeScale" class="scrubber-scale mono"></div>
+            </div>
+            <select id="tlSpeed" class="select-sm" title="Speed">
+              <option value="1600">1x</option>
+              <option value="800">2x</option>
+              <option value="400">4x</option>
+            </select>
+          </div>
+
+          <div class="tl-selector-card">
+            <div class="selector-row">
+              <span class="selector-label">Days</span>
+              <div id="tlDateChips" class="date-chips"></div>
+              <div id="tlStorageMeta" class="muted mono selector-meta"></div>
+            </div>
+            <div class="selector-row">
+              <span class="selector-label">MCP Session</span>
+              <div class="session-bar">
+                <button id="tlAllDayBtn" class="btn btn-xs btn-primary" type="button">All Day (0)</button>
+                <button id="tlPrevSessionBtn" class="btn btn-xs" type="button" title="Previous MCP session">&larr;</button>
+                <select id="tlSessionSelect" class="select-sm session-select" aria-label="MCP session"></select>
+                <button id="tlNextSessionBtn" class="btn btn-xs" type="button" title="Next MCP session">&rarr;</button>
+                <span id="tlSessionCount" class="mono muted session-count">0 sessions</span>
+              </div>
+              <div class="legend-row" aria-label="Color legend">
+                <span class="legend-item"><span class="legend-dot mark-mcp"></span>MCP OK</span>
+                <span class="legend-item"><span class="legend-dot mark-err"></span>Error / Destructive</span>
+                <span class="legend-item"><span class="legend-dot mark-manual"></span>Manual / Idle</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="tl-sidebar">
+          <div class="sidebar-head-row">
+            <span class="sidebar-title">Search History</span>
+            <div class="segmented" role="group" aria-label="Search scope">
+              <button id="ftsScopeClip" class="seg-btn" type="button">Clip</button>
+              <button id="ftsScopeDay" class="seg-btn active" type="button">Day</button>
+              <button id="ftsScopeAll" class="seg-btn" type="button">All</button>
+            </div>
+          </div>
+          <div class="search-wrap">
+            <input id="ftsQuery" type="search" placeholder="Search screen text..." autocomplete="off" />
+            <button id="ftsClearBtn" class="btn btn-xs" type="button">Clear</button>
+          </div>
+          <div id="ftsMeta" class="sidebar-meta">Recent captures</div>
+          <div id="ftsResults" class="result-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: OCR -->
+    <section id="tab-ocr" class="tab-panel">
+      <div class="ocr-layout">
+        <div class="ocr-main">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <button id="runOcrBtn" class="btn btn-primary" type="button">Capture &amp; Read Screen</button>
+              <span id="ocrTiming" class="mono muted"></span>
+            </div>
+            <label class="conf-control">
+              <span>Confidence &ge; <strong id="ocrConfVal" class="mono">0.50</strong></span>
+              <input id="ocrConfSlider" type="range" min="0" max="95" value="50" />
+            </label>
+          </div>
+          <div class="stage-card">
+            <div class="ocr-viewport">
+              <div id="ocrStageInner" class="ocr-stage-inner hidden">
+                <img id="ocrImage" alt="Current screen snapshot" />
+                <svg id="ocrSvg" class="ocr-svg" preserveAspectRatio="none"></svg>
+              </div>
+              <div id="ocrEmpty" class="empty-box">
+                <div class="empty-title">No snapshot captured</div>
+                <div class="empty-sub">Click "Capture &amp; Read Screen" to run OCR on the current display.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="ocr-side">
+          <div class="sidebar-head-row">
+            <span class="sidebar-title">Recognized Text</span>
+            <button id="copyOcrBtn" class="btn btn-xs" type="button">Copy Text</button>
+          </div>
+          <div id="ocrLines" class="result-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: AUDIT -->
+    <section id="tab-audit" class="tab-panel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input id="auditFilter" type="search" placeholder="Filter tool, client, or action..." />
+          <select id="auditTool" class="select-sm">
+            <option value="all">All Tools</option>
+            <option value="kvm_inspect">kvm_inspect</option>
+            <option value="kvm_input">kvm_input</option>
+            <option value="kvm_memory">kvm_memory</option>
+            <option value="kvm_power">kvm_power</option>
+            <option value="kvm_msd">kvm_msd</option>
+            <option value="kvm_media">kvm_media</option>
+          </select>
+          <div class="segmented" role="group" aria-label="Audit grouping">
+            <button id="auditModeSessions" class="seg-btn active" type="button">By Session</button>
+            <button id="auditModeFlat" class="seg-btn" type="button">Flat Log</button>
+          </div>
+          <button id="auditRefreshBtn" class="btn btn-xs" type="button">Refresh</button>
+        </div>
+        <div class="toolbar-right">
+          <button id="auditExpandAllBtn" class="btn btn-xs" type="button">Expand All</button>
+          <button id="auditCollapseAllBtn" class="btn btn-xs" type="button">Collapse All</button>
+          <a id="auditExportBtn" class="btn btn-xs" href="/extras/mcp/api/audit/export" download="glkvm-mcp-activity.jsonl">Export JSONL</a>
+        </div>
+      </div>
+
+      <div id="auditGrouped" class="audit-sessions"></div>
+
+      <div id="auditFlatWrap" class="table-wrap hidden">
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Client</th>
+              <th>Tool</th>
+              <th>Action</th>
+              <th>Duration</th>
+              <th>Status</th>
+              <th>Frame</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 4: ALERTS -->
+    <section id="tab-alerts" class="tab-panel">
+      <div class="panel-card alerts-banner">
+        <div class="alerts-banner-main">
+          <div>
+            <div class="alerts-title">Screen Alerts</div>
+            <div class="muted alerts-sub">
+              Send a notification when specific text appears on screen.
+            </div>
+          </div>
+          <div class="alerts-banner-actions">
+            <label class="gl-switch" title="Turn screen alerts on or off">
+              <input id="webhooksEnabledToggle" type="checkbox" />
+              <span class="gl-slider"></span>
+            </label>
+            <button id="alertsNewRuleBtn" class="btn btn-xs btn-primary" type="button">+ New Rule</button>
+            <button id="alertsRefreshBtn" class="btn btn-xs" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="alertsMemfabWarn" class="alerts-warn hidden">
+          <span>Screen History is currently off. Turn it on in Settings so alerts can watch the screen.</span>
+          <button id="alertsGoSettingsBtn" class="btn btn-xs" type="button">Open Settings</button>
+        </div>
+      </div>
+
+      <div id="alertsGrid" class="alerts-grid">
+        <div class="panel-card">
+          <div class="panel-head">
+            <h3>Rules</h3>
+            <div class="field-label-actions">
+              <span id="alertsGlobalToast" class="toast hidden"></span>
+              <span id="alertsRuleCount" class="pill pill-muted">0 rules</span>
+            </div>
+          </div>
+          <div id="alertRulesList" class="alert-rules-list"></div>
+        </div>
+
+        <div id="alertEditorCard" class="panel-card hidden">
+          <div class="panel-head">
+            <h3 id="alertFormTitle">New Rule</h3>
+            <button id="alertFormResetBtn" class="btn btn-xs" type="button">Cancel</button>
+          </div>
+          <form id="alertRuleForm" class="alert-form">
+            <input id="ruleIdInput" type="hidden" value="" />
+
+            <div class="form-field">
+              <span>Integration</span>
+              <div id="integrationPicker" class="integration-picker" role="group" aria-label="Integration">
+                <button type="button" class="btn btn-xs active" data-integration="discord">Discord</button>
+                <button type="button" class="btn btn-xs" data-integration="telegram">Telegram</button>
+                <button type="button" class="btn btn-xs" data-integration="slack">Slack</button>
+                <button type="button" class="btn btn-xs" data-integration="ntfy">ntfy</button>
+                <button type="button" class="btn btn-xs" data-integration="gotify">Gotify</button>
+                <button type="button" class="btn btn-xs" data-integration="custom">Custom</button>
+              </div>
+            </div>
+
+            <label class="form-field">
+              <span>Rule Name</span>
+              <input id="ruleNameInput" type="text" maxlength="80" placeholder="e.g. Server Error" required />
+            </label>
+
+            <label class="form-field">
+              <span id="ruleKeywordsLabel">Keywords (comma or newline separated)</span>
+              <textarea id="ruleKeywordsInput" rows="2" placeholder="Kernel panic, Out of memory, ERROR" required></textarea>
+              <span id="ruleKeywordsHint" class="field-hint hidden">One regular expression per line (for example: <code class="mono">disk\s+(9\d|100)%</code>).</span>
+            </label>
+
+            <label id="ruleUrlField" class="form-field">
+              <span id="ruleUrlLabel">Webhook URL</span>
+              <input id="ruleUrlInput" type="url" maxlength="2048" placeholder="https://discord.com/api/webhooks/..." />
+              <span id="ruleUrlHint" class="field-hint"></span>
+            </label>
+
+            <label id="ruleTargetField" class="form-field hidden">
+              <span id="ruleTargetLabel">Chat ID</span>
+              <input id="ruleTargetInput" type="text" maxlength="64" placeholder="-1001234567890 or @channel" />
+              <span id="ruleTargetHint" class="field-hint">Telegram user, group, or channel ID.</span>
+            </label>
+
+            <div id="ruleAuthPrimaryField" class="form-field hidden">
+              <div class="field-label-row">
+                <span id="ruleAuthPrimaryLabel">Token</span>
+                <span class="field-label-actions">
+                  <button id="toggleAuthPrimaryBtn" class="btn btn-xs" type="button">Show</button>
+                  <button id="clearAuthPrimaryBtn" class="btn btn-xs hidden" type="button">Clear saved</button>
+                </span>
+              </div>
+              <input id="ruleAuthPrimaryInput" type="password" autocomplete="new-password" placeholder="" />
+              <span id="ruleAuthPrimaryHint" class="field-hint"></span>
+            </div>
+
+            <label id="ruleThumbField" class="check-item">
+              <input id="ruleIncludeThumbInput" type="checkbox" />
+              <span>Attach screenshot <span id="ruleThumbHint" class="muted"></span></span>
+            </label>
+            <div id="ruleThumbNote" class="field-hint hidden"></div>
+
+            <details id="alertMoreOptions" class="template-details">
+              <summary>More Options</summary>
+              <div class="more-options-body">
+                <label class="form-field">
+                  <span>Matching</span>
+                  <select id="ruleMatchModeInput">
+                    <option value="any_of">Match any keyword</option>
+                    <option value="all_of">Match all keywords</option>
+                    <option value="fuzzy">Match any keyword (allow 1-letter typos)</option>
+                    <option value="regex">Regular expression (Regex)</option>
+                  </select>
+                </label>
+
+                <div class="form-row-2">
+                  <label class="form-field">
+                    <span>Wait before repeating (sec)</span>
+                    <input id="ruleCooldownInput" type="number" min="5" max="86400" value="300" />
+                    <span class="field-hint">Minimum time between alerts for this rule.</span>
+                  </label>
+                  <label class="form-field">
+                    <span>Confirm over checks</span>
+                    <input id="ruleMinConsecutiveInput" type="number" min="1" max="5" value="1" />
+                    <span class="field-hint">Checks in a row that must match before alerting.</span>
+                  </label>
+                </div>
+
+                <div class="check-grid">
+                  <label class="check-item"><input id="ruleEnabledInput" type="checkbox" checked /> Rule enabled</label>
+                  <label class="check-item"><input id="ruleIgnoreCaseInput" type="checkbox" checked /> Ignore letter case</label>
+                  <label class="check-item"><input id="ruleNotifyResolvedInput" type="checkbox" /> Alert when cleared</label>
+                  <label class="check-item"><input id="ruleIgnoreMcpInput" type="checkbox" checked /> Pause during MCP sessions</label>
+                </div>
+
+                <div id="customExtrasWrap" class="custom-extras hidden">
+                  <div class="form-row-2">
+                    <div class="form-field">
+                      <div class="field-label-row">
+                        <span>Auth Header (optional)</span>
+                        <span class="field-label-actions">
+                          <button id="toggleAuthHeaderBtn" class="btn btn-xs" type="button">Hide</button>
+                          <button id="clearAuthBtn" class="btn btn-xs hidden" type="button">Clear saved</button>
+                        </span>
+                      </div>
+                      <input id="ruleAuthHeaderInput" type="text" autocomplete="off" spellcheck="false" placeholder="Authorization: Bearer <token>" />
+                      <span class="field-hint">Example: <code class="mono">Authorization: Bearer &lt;token&gt;</code> or <code class="mono">X-API-Key: &lt;key&gt;</code></span>
+                    </div>
+                    <div class="form-field">
+                      <div class="field-label-row">
+                        <span>Signing Secret (optional, HMAC-SHA256)</span>
+                        <span class="field-label-actions">
+                          <button id="toggleHmacBtn" class="btn btn-xs" type="button">Show</button>
+                          <button id="clearHmacBtn" class="btn btn-xs hidden" type="button">Clear saved</button>
+                        </span>
+                      </div>
+                      <input id="ruleHmacSecretInput" type="password" autocomplete="new-password" placeholder="Signs X-GLKVM-Signature-256" />
+                    </div>
+                  </div>
+                  <label class="form-field">
+                    <span>Custom Body Template (optional JSON or text)</span>
+                    <textarea id="ruleTemplateInput" rows="3" class="mono" placeholder='{"text":"[{{state}}] {{rule}}: {{excerpt}}"}'></textarea>
+                    <span class="field-hint">
+                      Placeholders: <code class="mono">{{rule}}</code> <code class="mono">{{state}}</code> <code class="mono">{{matchedTerms}}</code> <code class="mono">{{excerpt}}</code> <code class="mono">{{tsIso}}</code> <code class="mono">{{frameId}}</code> <code class="mono">{{device}}</code> <code class="mono">{{thumbnailBase64}}</code>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </details>
+
+            <div class="form-actions">
+              <button id="ruleSaveBtn" class="btn btn-primary" type="submit">Save Rule</button>
+              <button id="alertFormCancelBtn" class="btn" type="button">Cancel</button>
+              <span id="alertFormStatus" class="toast hidden"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="panel-card alerts-history-card">
+        <div class="panel-head">
+          <h3>Alert Log</h3>
+          <span id="alertsHistoryCount" class="pill pill-muted">0 events</span>
+        </div>
+        <div class="table-wrap alert-history-wrap">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Rule</th>
+                <th>State</th>
+                <th>Matched Text</th>
+                <th>Result</th>
+                <th>Frame</th>
+              </tr>
+            </thead>
+            <tbody id="alertHistoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">RAM</div>
+          <div id="statRss" class="stat-val mono">--</div>
+          <div class="progress"><div id="statRssBar" class="progress-bar"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Storage</div>
+          <div id="statDisk" class="stat-val mono">--</div>
+          <div class="progress"><div id="statDiskBar" class="progress-bar"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">HID</div>
+          <div id="statHid" class="stat-val">--</div>
+          <div id="statHidSub" class="stat-sub mono"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">History</div>
+          <div id="statMemfab" class="stat-val">--</div>
+          <div id="statMemfabSub" class="stat-sub"></div>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <div class="panel-card">
+          <div class="panel-head">
+            <h3>Service Settings</h3>
+            <button id="resetHidBtn" class="btn btn-xs btn-warn" type="button">Reset HID</button>
+          </div>
+          <div class="switch-list">
+            <div class="switch-row">
+              <div class="switch-title">MCP Server</div>
+              <label class="gl-switch">
+                <input id="cfgMcp" type="checkbox" />
+                <span class="gl-slider"></span>
+              </label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-title">Screen History</div>
+              <label class="gl-switch">
+                <input id="cfgMemfab" type="checkbox" />
+                <span class="gl-slider"></span>
+              </label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-title">Timelapse</div>
+              <label class="gl-switch">
+                <input id="cfgTimelapse" type="checkbox" />
+                <span class="gl-slider"></span>
+              </label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-title">Top Bar Button</div>
+              <label class="gl-switch">
+                <input id="cfgDock" type="checkbox" />
+                <span class="gl-slider"></span>
+              </label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-title">Log Typed Text</div>
+              <label class="gl-switch">
+                <input id="cfgAuditTyped" type="checkbox" />
+                <span class="gl-slider"></span>
+              </label>
+            </div>
+            <div class="switch-row locked">
+              <div class="switch-title">Power &amp; Virtual Media Control</div>
+              <span id="cfgDestructiveState" class="pill pill-muted">CLI only</span>
+            </div>
+          </div>
+          <div id="cfgToast" class="toast hidden"></div>
+        </div>
+
+        <div class="panel-card col-between">
+          <div class="token-section">
+            <div class="panel-head">
+              <div class="token-title-wrap">
+                <h3>MCP Token &amp; Client Config</h3>
+                <span id="tokenStatusBadge" class="pill pill-muted">Checking...</span>
+              </div>
+              <button id="rotateTokenBtn" class="btn btn-xs btn-primary" type="button">Generate Token</button>
+            </div>
+
+            <div id="newTokenBox" class="token-reveal hidden">
+              <div class="token-reveal-head">
+                <span>New token (shown once — copy now):</span>
+                <button id="copyTokenBtn" class="btn btn-xs" type="button">Copy Token</button>
+              </div>
+              <code id="newTokenValue" class="mono token-code"></code>
+            </div>
+
+            <div class="snippet-head">
+              <span class="muted">Client configuration</span>
+              <button id="copyMcpJsonBtn" class="btn btn-xs" type="button">Copy JSON</button>
+            </div>
+            <pre id="mcpJsonSnippet" class="code-box"></pre>
+          </div>
+
+          <div class="purge-row">
+            <span class="muted">Clear saved frames and search index</span>
+            <button id="purgeBtn" class="btn btn-xs btn-danger" type="button">Purge History</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script defer src="/extras/mcp/app.js"></script>
+</body>
+</html>

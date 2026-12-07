@@ -1,0 +1,5 @@
+name: MCP
+description: GLKVM MCP Suite
+path: api/mcp
+daemon: glkvm-mcpd
+place: -1
